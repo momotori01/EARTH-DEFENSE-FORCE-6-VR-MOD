@@ -2579,6 +2579,7 @@ void UpdateScopeView() noexcept {
 #include "thread_cpu.h"
 void ReportThreadCpu() noexcept { thread_cpu::Report(edf6vr::PresentThread(),g_frameLoopThread); }
 #include "action_weapon_visibility.h"
+#include "guided_arm_hold.h"
 #include "tracked_weapon_bounds.h"
 #include "audio_health.h"
 
@@ -4416,6 +4417,7 @@ void ReloadTunables() noexcept {
     g_vehicleRecoilScale=ReadFloat(g_iniPath,L"VehicleRecoilScale",g_vehicleRecoilScale,0.0f,4.0f,L"VR");
     g_nixArmAimOn=GetPrivateProfileIntW(L"VR",L"NixArmAim",g_nixArmAimOn,g_iniPath)!=0;
     g_handAimSync=GetPrivateProfileIntW(L"VR",L"HandAimSync",1,g_iniPath)!=0;
+    g_guidedArmHold=GetPrivateProfileIntW(L"VR",L"GuidedArmHold",1,g_iniPath)!=0;
     g_nixArmAimDegrees=ReadFloat(g_iniPath,L"NixArmAimDegrees",g_nixArmAimDegrees,0.0f,45.0f,L"VR");
     g_nixArmAimSeconds=ReadFloat(g_iniPath,L"NixArmAimLagSeconds",g_nixArmAimSeconds,0.0f,1.0f,L"VR");
     g_nixArmAimSpeed=ReadFloat(g_iniPath,L"NixArmAimSpeed",g_nixArmAimSpeed,5.0f,720.0f,L"VR");
@@ -6135,6 +6137,7 @@ void AfterUpdate(void* camera) noexcept {
             Log("ACTIONWEAPON hideCalls=%llu modelsKept=%llu",g_actionHideCalls.load(),g_actionModelsKept.load());
             Log("TRACKEDBOUNDS candidates=%llu carried=%llu",g_boundsCandidates.load(),g_boundsCarried.load());
             ReportGuideProbe();
+            ReportGuidedArmHold();
             Log("AUDIOHEALTH voiceUnderrunRecoveries=%llu (zero does not exclude output-device glitches)",g_audioUnderruns.load());
             ReportAudioOutput();
             if(edf6vr::NativeWorldEnabled()) {
@@ -7683,7 +7686,7 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
             g_iniReset.keptResolution?"; ForceWidth/ForceHeight carried over":"");
     else if(g_iniReset.failed)
         Log("INI could not be replaced with the new defaults (no backup possible?); the old file is kept and merged");
-    Log("EDF6VR 3.2.21 cockpit loading, with EDF6MultiSlot 1.6.16. A Nix-type arm gun's muzzle flash takes the arm's turn (nix_arm_aim.h NixArmFlash: the Eiren laser's second beam).");
+    Log("EDF6VR 3.2.22 cockpit loading, with EDF6MultiSlot 1.6.16. Own laser-guided rockets keep their recoil/reload arm motions off the sync (guided_arm_hold.h: others' copies flew into cave ceilings).");
     Log("CREWFIG figures %ls: %s",g_crewFolder.c_str(),GetFileAttributesW((g_crewFolder+L"\\version.txt").c_str())!=INVALID_FILE_ATTRIBUTES?"ready":"not generated (tools/edf6/crew_figures.py)");
     wchar_t host[MAX_PATH]{}; GetModuleFileNameW(nullptr,host,MAX_PATH);
     const auto slash=wcsrchr(host,L'\\');
@@ -7999,6 +8002,13 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
         Log("FENCERBASH a shield's bash on the animation event (6AAD10 -> 690BB0) from its own hand: %s",InstallShieldEventFire()?"installed":"REFUSED (code differs)");
         Log("FENCERSECONDARY a left weapon's dash or jump (698570) on the game's own aim: %u/3 sites",InstallFencerSecondaryHook());
         Log("FENCERLUNGE root motion taken at 5758C0 (1166ED0): %s",InstallFencerLunge()?"installed":"REFUSED (call differs)");
+        {
+            bool armChanged=false;
+            const bool armOK=InstallGuidedArmHold(armChanged);
+            Log("GUIDEDARM own laser-guided weapons keep their recoil/reload arm motions off the sync (5A289B -> 5A0A60): %s on=%d",
+                armOK?"installed":"REFUSED (code differs)",g_guidedArmHold?1:0);
+            if(armChanged && !armOK) g_faulted=true;
+        }
         {
             const unsigned sight=InstallLockSight();
             Log("LOCKSIGHT lock-on cone on the hand's aim (696710 at 694139, 696457): %s; the Ranger's left sight in the camera's second slot (FAE90): %s",

@@ -1086,6 +1086,61 @@ static void CheckShieldEventFire(const RangerDualState& state) {
     g_dualTick=tickWas;g_fencerActive=active;g_fencerWeapons[0].store(was0);g_fencerWeapons[1].store(was1);
     AcquireSRWLockExclusive(&g_fencerHandLock);g_fencerLeft=savedLeft;g_fencerRight=savedRight;ReleaseSRWLockExclusive(&g_fencerHandLock);
 }
+// A Goliath ZD's recoil and reload arm motions never reach the others: the
+// request is dropped where the idle arm state would act on it (5A289B), for
+// this player's own laser-guided Weapon_BasicShoot and those three clips only.
+static int motionEnters=0;
+static void* __fastcall FakeMotionEnter(void* machine,void*,int flags) {++motionEnters;CHECK(flags==0);return machine;}
+static void CheckGuidedArmHold() {
+    bool changed=false;
+    CHECK(InstallGuidedArmHold(changed) && changed);
+    CHECK(!InstallGuidedArmHold(changed) && !changed);
+    auto* base=g_image.base;
+    const auto site=base+0x5A289B;
+    CHECK(site[0]==0xE9);
+    auto enter=reinterpret_cast<WeaponMotionEnter>(site+5+*reinterpret_cast<const std::int32_t*>(site+1));
+    CHECK(reinterpret_cast<unsigned char*>(enter)!=base+0x5A0A60);
+    const auto originalWas=g_weaponMotionEnter;
+    CHECK(originalWas==reinterpret_cast<WeaponMotionEnter>(base+0x5A0A60));
+    g_weaponMotionEnter=FakeMotionEnter;
+    void* const soldierWas=g_vrSoldier;const bool vrWas=g_vrEnabled,faultWas=g_faulted,holdWas=g_guidedArmHold;
+    alignas(16) static unsigned char slot[0x150]{},weapon[0x1700]{},sight[0x100]{};
+    static void* wrapper[1]{};
+    DualAt<void*>(sight,0)=base+0x17E2458;          // WeaponAttachment_LaserSight
+    DualAt<void*>(weapon,0)=base+0x17E36E0;         // Weapon_BasicShoot
+    DualAt<void*>(weapon,0x120)=soldier;DualAt<void*>(weapon,0x1650)=sight;
+    DualAt<int>(weapon,0x1630)=41;DualAt<int>(weapon,0xEB8)=52;DualAt<int>(weapon,0xEBC)=53;
+    wrapper[0]=weapon;DualAt<void*>(slot,0)=soldier;DualAt<void*>(slot,0x40)=wrapper;
+    void* const machine=slot+0x110;
+    g_vrSoldier=soldier;g_vrEnabled=true;g_faulted=false;g_guidedArmHold=true;
+    const auto heldWas=g_guidedArmHeld.load();
+    auto ask=[&](int clip)->bool {   // true: held (the request dropped, nothing entered)
+        DualAt<std::uint16_t>(weapon,0xEC4)=0x101;DualAt<int>(weapon,0xED4)=clip;
+        const int before=motionEnters;
+        void* const result=enter(machine,base+0x5A2310,0);
+        const bool held=motionEnters==before;
+        CHECK(held?(result==nullptr && DualAt<std::uint16_t>(weapon,0xEC4)==0)
+                  :(result==machine && DualAt<std::uint16_t>(weapon,0xEC4)==0x101));
+        return held;
+    };
+    CHECK(ask(41) && ask(52) && ask(53));          // recoil, reload start, reload end
+    CHECK(g_guidedArmHeld.load()==heldWas+3 && g_guidedArmLastClip.load()==53);
+    CHECK(!ask(60) && !ask(-1));                   // the change motion and anything else play
+    DualAt<void*>(weapon,0x1650)=nullptr;CHECK(!ask(41));
+    DualAt<void*>(weapon,0x1650)=sight;DualAt<void*>(sight,0)=base+0x17E2498;CHECK(!ask(41));   // a throw guide is no laser
+    DualAt<void*>(sight,0)=base+0x17E2458;DualAt<void*>(weapon,0)=base+0x17E2458;CHECK(!ask(41)); // not a BasicShoot
+    DualAt<void*>(weapon,0)=base+0x17E36E0;CHECK(ask(41));
+    DualAt<void*>(slot,0)=otherSoldier;DualAt<void*>(weapon,0x120)=otherSoldier;CHECK(!ask(41));  // another player's figure
+    DualAt<void*>(slot,0)=soldier;CHECK(!ask(41));                                                 // owner differs
+    DualAt<void*>(weapon,0x120)=soldier;CHECK(ask(41));
+    DualAt<void*>(slot,0x40)=nullptr;CHECK(!ask(41));DualAt<void*>(slot,0x40)=wrapper;
+    g_vrEnabled=false;CHECK(!ask(41));g_vrEnabled=true;
+    g_guidedArmHold=false;CHECK(!ask(41));g_guidedArmHold=true;
+    g_faulted=true;CHECK(!ask(41));g_faulted=false;
+    CHECK(ask(53));
+    g_weaponMotionEnter=originalWas;
+    g_vrSoldier=soldierWas;g_vrEnabled=vrWas;g_faulted=faultWas;g_guidedArmHold=holdWas;
+}
 static void CheckShoulderStraight() {
     auto angle=[](const float* a,const float* b){float c=a[0]*b[0]+a[1]*b[1]+a[2]*b[2];return std::acos(std::clamp(c,-1.0f,1.0f));};
     alignas(16) static unsigned char weapon[0x1000]{},entries[0x100]{};
@@ -1580,6 +1635,7 @@ int wmain(int argc,wchar_t** argv) {
     CheckShoulderStraight();
     CheckShoulderAndShieldSends();
     CheckNixArmSend();
+    CheckGuidedArmHold();
     CheckFencerSecondary();
     CheckShieldEventFire(state);
     CheckFencerGuardFans();
