@@ -40,18 +40,21 @@ MENU_LABEL = ('VR setting', 'VR設定')
 NOTE = ('For other settings, use EDF6 VR setting.exe.',
         'その他の項目はEDF6 VR setting.exeを使用して下さい。')
 
-# One row a setting, in the order of kVrMenuItems (src/vr_menu.h): its name, English and Japanese.
+# One row a setting, in the order of kVrMenuItems (src/vr_menu_items.h): its name, English and Japanese.
 ROWS = [
+    # Actions (VrMenuKind::Action): the press starts the placement adjust and closes the menus
+    # (the user, 2026-12-06: "VR設定から起動して調整"; the temple gesture is gone).
+    ('Adjust weapon position', '銃の位置を調整'),
+    ('Adjust hand position', '手の位置を調整'),
+    # An action that keeps the menu open: hand and weapon back to the shipped values.
+    ('Reset hand and weapon position', '手と銃の位置を既定値に戻す'),
     ('Scope zoom', 'スコープのズーム'),
     ('Air-strike camera', '空爆カメラ'),
     ('Faster visibility checks (trial)', '描画判定の高速化（試験）'),
     ('Stick up / down buttons', '右スティック上下をYとL3に置き換え'),
     ('Snap turn', 'スナップターン（右スティック左右）'),
-    ('Recoil', '射撃の反動（見た目のみ影響）'),
-    ('Shot vibration', '射撃時の振動'),
     ('Aim mark size', '照準マークの大きさ'),
     ('Compact HUD', 'コンパクトHUD'),
-    ('Desktop mirror', 'モニターに配信用ミラーを表示'),
     ('Laser sight thickness', 'レーザーサイトの太さ'),
     ('Throw guide thickness', '投擲ガイドの太さ'),
     ('Vehicle aim line thickness', '乗り物の照準線の太さ'),
@@ -65,8 +68,12 @@ ROWS = [
     ('Hand aim: Brute door gun', 'モーションコントロール照準：ブルートの機銃'),
 ]
 
+# The rows whose press closes the menus as well (ResultCallback's own arguments, as the Start button's
+# exit_cancel_action passes them): the plugin's cbVrSet hands them to the game's ResultCallback.
+ACTIONS = 2
 # The window, in the game's 1920 x 1080 menu space. A row is its height and the gap above it.
-# The gap was 6 for 20 rows (window 40..1048); 5 keeps 21 inside the screen (40..1067; 6 ran to 1090).
+# The gap was 6 for 20 rows (window 40..1048); 5 kept 21 inside the screen (40..1067; 6 ran to 1090).
+# 21 rows again since 2026-12-06 (recoil, shot vibration and the desktop mirror left the menu).
 ROW_HEIGHT, ROW_GAP = 36.0, 5.0
 LEFT, TOP = 170.0, 120.0
 # The buttons are as wide as the line under the rows needs (the Japanese one is 670 wide at this size and
@@ -171,9 +178,12 @@ def setting_window(data, language):
         Arr(Arr(Str('font_size'), Arr(Int(24), Int(24))), Arr(Str('font_border_width'), Flt(2.5))))))
     buttons, fields = [], []
     for i, names in enumerate(ROWS):
+        arguments = [Arr(Str('item'), Int(i))]
+        if i < ACTIONS:
+            arguments += [Arr(Str('set_exit_code'), Int(255)), Arr(Str('set_close_exit'), Int(255))]
         out.append((button_name(i), Arr(Arr(Int(0), Str('VrRowBase')), Arr(
             Arr(Str('text_dr'), Str(names[language])),
-            Arr(Str('callback'), Arr(Str('cbVrSet'), Arr(Arr(Str('item'), Int(i)))))))))
+            Arr(Str('callback'), Arr(Str('cbVrSet'), Arr(*arguments)))))))
         out.append((value_name(i), Arr(Arr(Int(0), Str('VrValBase')), Arr(Arr(Str('text_dr'), Str('-'))))))
         buttons.extend([Arr(Str(button_name(i))), Int(0)])
         fields.extend([Arr(Str(value_name(i))), Int(0)])

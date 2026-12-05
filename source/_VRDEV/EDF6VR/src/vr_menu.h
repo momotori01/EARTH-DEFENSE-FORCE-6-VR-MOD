@@ -47,17 +47,25 @@
 // The values are first shown when the window is first updated (OnUpdate, slot
 // 1 of HUiLayout's table), which also keeps the board up while it is open
 // (menu_board.h does the same for the pause menu itself).
+//
+// An action row (VrMenuKind::Action: the weapon and hand placement adjust)
+// changes no setting. Its press asks plugin.cpp's Adjusting for the mode, then
+// hands the same arguments to the game's own ResultCallback (84F780, the
+// pause menu's "Return to game"): the row carries set_exit_code 255 and
+// set_close_exit 255, which is what the Start button does here (the window's
+// exit_cancel_action), so the game closes its menus itself and play resumes.
 // (vr_menu_items.h, the rows themselves, is included at the top of plugin.cpp: it has a namespace of its own.)
 #include "vr_menu_rows.inc"
 
 static_assert(edf6vr::kVrMenuItemCount==EDF6VR_MENU_ROWS,"kVrMenuItems and ROWS in tools/make_vr_menu.py must be the same list");
 
 void ReloadTunables() noexcept;
+void ResetPlacementToDefaults() noexcept;
 
 constexpr std::uintptr_t kVrMenuRegisterCall=0x83EB20,kVrMenuRegister=0x847990,kVrMenuAddCallback=0x850810,
     kVrMenuNew=0x12D85B0,kVrMenuIndex=0x839600,kVrMenuTextField=0x8859C0,kVrMenuSetText=0x863690,
     kVrMenuLayoutTable=0x17F3E10,kVrMenuLayoutUpdate=0x84B490,kVrMenuAgentCount=0x17FE3D8,kVrMenuAgentTable=0x17FDE70,
-    kVrMenuLanguage=0xE4000;
+    kVrMenuLanguage=0xE4000,kVrMenuResultCallback=0x84F780;
 struct VrMenuBytes { std::uintptr_t rva; unsigned char bytes[12]; unsigned count; };
 constexpr VrMenuBytes kVrMenuBytes[]={
     {kVrMenuRegister,{0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x48,0x89},12},
@@ -67,6 +75,7 @@ constexpr VrMenuBytes kVrMenuBytes[]={
     {kVrMenuTextField,{0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48},12},
     {kVrMenuSetText,{0x48,0x83,0xB9,0x28,0x02,0x00,0x00,0x00,0x74,0x11,0x48,0x85},12},
     {kVrMenuLanguage,{0x8B,0x05,0x2A,0xEB,0xFC,0x01,0xC3},7},     // mov eax,[language]; ret
+    {kVrMenuResultCallback,{0x48,0x89,0x5C,0x24,0x18,0x55,0x56,0x57,0x41,0x54,0x41,0x55},12},
 };
 // MSVC's std::wstring and std::shared_ptr as the game's functions take them.
 struct VrMenuString {
@@ -95,14 +104,8 @@ void VrMenuName(VrMenuString& out,const wchar_t* prefix,int index) noexcept {
     std::swprintf(out.text,8,L"%ls%02d",prefix,index);   // "VrVal07": seven characters, held in place
     out.size=std::wcslen(out.text); out.capacity=7;
 }
-// The row's value as the INI has it now, into its text field. False when the
-// window has no such field (it is not ours).
-bool VrMenuShow(void* window,int index,bool japanese) noexcept {
-    const auto& item=edf6vr::kVrMenuItems[index];
-    wchar_t value[40]{},value2[40]{};
-    GetPrivateProfileStringW(item.section,item.key,item.fallback,value,40,g_iniPath);
-    if(item.key2) GetPrivateProfileStringW(item.section,item.key2,item.fallback2,value2,40,g_iniPath);
-    const wchar_t* text=edf6vr::VrMenuLabel(item,edf6vr::VrMenuStateOf(item,value,value2),japanese,value);
+// A row's text field set to `text`. False when the window has no such field (it is not ours).
+bool VrMenuSetRowText(void* window,int index,const wchar_t* text) noexcept {
     __try {
         auto* base=g_image.base;
         VrMenuString name; VrMenuName(name,L"VrVal",index);
@@ -117,6 +120,16 @@ bool VrMenuShow(void* window,int index,bool japanese) noexcept {
         }
         return field.object!=nullptr;
     } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The row's value as the INI has it now, into its text field.
+bool VrMenuShow(void* window,int index,bool japanese) noexcept {
+    const auto& item=edf6vr::kVrMenuItems[index];
+    wchar_t value[40]{},value2[40]{};
+    if(item.kind!=edf6vr::VrMenuKind::Action) {
+        GetPrivateProfileStringW(item.section,item.key,item.fallback,value,40,g_iniPath);
+        if(item.key2) GetPrivateProfileStringW(item.section,item.key2,item.fallback2,value2,40,g_iniPath);
+    }
+    return VrMenuSetRowText(window,index,edf6vr::VrMenuLabel(item,edf6vr::VrMenuStateOf(item,value,value2),japanese,value));
 }
 bool VrMenuShowAll(void* window) noexcept {
     const bool japanese=VrMenuJapanese();
@@ -163,6 +176,27 @@ void OnVrMenuSet(void* window,void* arguments) noexcept {
     } __except(EXCEPTION_EXECUTE_HANDLER) { return; }
     if(index<0 || index>=edf6vr::kVrMenuItemCount || !g_iniPath[0]) return;
     const auto& item=edf6vr::kVrMenuItems[index];
+    if(item.kind==edf6vr::VrMenuKind::Action && !std::wcscmp(item.key,L"ResetPlacement")) {
+        ResetPlacementToDefaults();
+        g_vrMenuWindow=window;
+        const bool shown=VrMenuSetRowText(window,index,VrMenuJapanese()?L"リセットしました":L"Reset done");
+        g_vrMenuPresses.fetch_add(1,std::memory_order_relaxed);
+        Log("VRMENU item=%d %ls: hand and weapon back to the shipped values; the menu stays open (shown=%d)",index,item.key,shown?1:0);
+        return;
+    }
+    if(item.kind==edf6vr::VrMenuKind::Action) {
+        const bool hand=!std::wcscmp(item.key,L"AdjustHand");
+        g_adjustRequest.store(hand?kAdjustHand:kAdjustWeapon,std::memory_order_release);
+        g_vrMenuPresses.fetch_add(1,std::memory_order_relaxed);
+        bool closed=false;
+        __try {
+            reinterpret_cast<void(*)(void*,void*)>(g_image.base+kVrMenuResultCallback)(window,arguments);
+            closed=true;
+        } __except(EXCEPTION_EXECUTE_HANDLER) {}
+        Log("VRMENU item=%d %ls: the %s adjust asked for; menus handed to the game's ResultCallback to close (%s)",
+            index,item.key,hand?"hand":"weapon",closed?"done":"FAULTED");
+        return;
+    }
     wchar_t value[40]{},value2[40]{};
     GetPrivateProfileStringW(item.section,item.key,item.fallback,value,40,g_iniPath);
     if(item.key2) GetPrivateProfileStringW(item.section,item.key2,item.fallback2,value2,40,g_iniPath);

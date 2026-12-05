@@ -311,10 +311,13 @@ float g_weaponYaw=0, g_weaponPitch=0, g_weaponRollTrim=0;   // radians
 // weapon is moved while looking at it. The game is never paused: this has to
 // work in a mission, online, with everything else still running -- so the pad
 // is silenced rather than the game stopped, and only this reads the sticks.
-enum class Adjusting { Off, Armed, Counting, Active };
+enum class Adjusting { Off, Active };
 Adjusting g_adjust=Adjusting::Off;
 double g_adjustSince=0;
-edf6vr::GestureHold g_adjustHold{};
+// Asked for by the VR setting menu (vr_menu.h), started by the next pad read.
+constexpr int kAdjustWeapon=1,kAdjustHand=2;
+std::atomic<int> g_adjustRequest{0};
+bool g_adjustClickHeld=false;
 bool g_adjustWaiting=false;
 // Where the weapon starts, and what both sticks pressed in go back to.
 constexpr float kWeaponAheadDefault=0.0f;
@@ -328,11 +331,10 @@ constexpr float kWeaponYawDefault=7.07f,kWeaponPitchDefault=-12.97f;
 constexpr float kWeaponUpDefault=0.0f;
 // What to put back if the player changes their mind.
 float g_adjustWas[6]{};
-bool g_adjustEnabled=true;
 float g_adjustMovePerSecond=0.25f;
 float g_adjustTurnPerSecond=0.52f;      // radians, about 30 degrees
-// The hands (hand_support.h). HandAdjustMode points the weapon adjust gesture
-// at the hand model instead, for finding where it sits on the controller.
+// The hands (hand_support.h). The VR setting's "adjust hand" row points the
+// adjust mode at the hand model, for finding where it sits on the controller.
 bool g_handModels=true;
 unsigned g_handPassMask=0x3;
 float g_handRelaxed=0.15f;
@@ -964,117 +966,91 @@ void RememberHandPlacement() noexcept {
         g_handTrim.ahead,g_handTrim.right,g_handTrim.up,g_handTrim.yawDegrees,g_handTrim.pitchDegrees,g_handTrim.rollDegrees);
 }
 
-// Move the weapon while looking at it.
+// Move the weapon or the hand model while looking at it.
 //
-// Reached by putting the left hand beside the head and holding the stick down.
-// A quiet left-hand pulse confirms that the uninterrupted hold is being read.
+// Started only from the Start menu's VR setting: its first two rows (vr_menu.h)
+// ask for it and close the menus, and it begins here on the next pad read.
+// There is no gesture any more (the user, 2026-12-06: "戦闘中に誤操作で手と銃の
+// 位置修正発動するとすごい困るので、側頭部長押しで調整機能は削除。VR設定から起動
+// して調整、Aボタンで決定Bボタンでキャンセル、どちらかのスティック押し込みでリセット";
+// the left-temple stick hold that used to start it fired in a mission on
+// 2026-12-05 and saved the hand 30 cm off).
 //
-// Returns true while editing owns the other controls. Locomotion remains live,
-// including during the entry hold, so raising the hand never stops movement.
-bool Adjusting(const edf6vr::ControllerState& controls,bool handTracked,
-               const float headXr[3],const float leftHandXr[3],float headYaw) noexcept {
-    if(!g_adjustEnabled) {
-        if(g_adjustHold.active && !g_adjustHold.fired)edf6vr::g_openxr.StopBuzz(0);
-        g_adjust=Adjusting::Off;g_adjustHold={};return false;
-    }
+// Right A keeps it; B (either hand's) or left A -- the game's B -- puts it back;
+// either stick pressed in goes back to the starting position, to keep with A.
+// Returns true while editing owns the other controls. Locomotion remains live.
+bool Adjusting(const edf6vr::ControllerState& controls) noexcept {
     const double now=Now();
     const float step=(g_adjustSince>0)?static_cast<float>(std::min(now-g_adjustSince,0.1)):0;
     g_adjustSince=now;
 
-    // The left hand beside the head, judged exactly as the right hand's gesture
-    // is: in the head's own frame, with the sideways distance taken absolute so
-    // the same numbers describe either temple.
-    bool beside=false;
-    if(handTracked && headXr && leftHandXr) {
-        const float dx=leftHandXr[0]-headXr[0];
-        const float dy=leftHandXr[1]-headXr[1];
-        const float dz=leftHandXr[2]-headXr[2];
-        const float sy=std::sin(headYaw), cy=std::cos(headYaw);
-        const float ahead=dx*sy+dz*cy;
-        const float side=dz*sy-dx*cy;
-        const float ax=std::fabs(side)-std::fabs(g_gestureRight);
-        const float ay=dy-g_gestureUp;
-        const float az=ahead-g_gestureAhead;
-        beside=std::sqrt(ax*ax+ay*ay+az*az)
-                 <(g_adjust==Adjusting::Off?g_gestureRadius:g_gestureRadiusLeave)
-               && ahead<g_gestureFrontLeave;
-    }
-
     if(g_adjust!=Adjusting::Active) {
-        const auto tick=GetTickCount64();
-        // Stick right: the weapon. Stick left: the hand. Same place, same hold.
-        const bool weaponHeld=beside && controls.stick[0][0]>.6f && std::fabs(controls.stick[0][1])<.6f;
-        const bool handHeld=beside && controls.stick[0][0]<-.6f && std::fabs(controls.stick[0][1])<.6f;
-        const bool held=weaponHeld || handHeld;
-        if(held && g_adjust!=Adjusting::Counting) g_handAdjust=handHeld;
-        if(!held && g_adjustHold.active && !g_adjustHold.fired)edf6vr::g_openxr.StopBuzz(0);
-        const bool complete=g_adjustHold.Step(held,tick);
-        if(!held) {
-            if(g_adjust==Adjusting::Counting)Log("ADJUST hold cancelled; nothing changed");
-            g_adjust=beside?Adjusting::Armed:Adjusting::Off;
-            return false;
+        const int request=g_adjustRequest.exchange(0,std::memory_order_acq_rel);
+        if(request!=kAdjustWeapon && request!=kAdjustHand) return false;
+        g_handAdjust=request==kAdjustHand;
+        if(g_handAdjust) {
+            g_adjustWas[0]=g_handTrim.ahead; g_adjustWas[1]=g_handTrim.right;
+            g_adjustWas[2]=g_handTrim.up;    g_adjustWas[3]=g_handTrim.yawDegrees;
+            g_adjustWas[4]=g_handTrim.pitchDegrees; g_adjustWas[5]=g_handTrim.rollDegrees;
+        } else {
+            g_adjustWas[0]=g_weaponAhead; g_adjustWas[1]=g_weaponRight;
+            g_adjustWas[2]=g_weaponUp;    g_adjustWas[3]=g_weaponYaw;
+            g_adjustWas[4]=g_weaponPitch; g_adjustWas[5]=g_weaponRollTrim;
         }
-        if(g_adjust!=Adjusting::Counting)Log("ADJUST hold %s continuously for three seconds (%s)",g_handAdjust?"LEFT":"RIGHT",g_handAdjust?"hand":"weapon");
-        g_adjust=Adjusting::Counting;
-        if(g_adjustHold.Pulse(tick))edf6vr::g_openxr.Buzz(0,.24f,.65f);
-        if(complete) {
-            g_adjust=Adjusting::Active;
-            if(g_handAdjust) {
-                g_adjustWas[0]=g_handTrim.ahead; g_adjustWas[1]=g_handTrim.right;
-                g_adjustWas[2]=g_handTrim.up;    g_adjustWas[3]=g_handTrim.yawDegrees;
-                g_adjustWas[4]=g_handTrim.pitchDegrees; g_adjustWas[5]=g_handTrim.rollDegrees;
-                Log("ADJUST is moving the HAND model");
-            } else {
-                g_adjustWas[0]=g_weaponAhead; g_adjustWas[1]=g_weaponRight;
-                g_adjustWas[2]=g_weaponUp;    g_adjustWas[3]=g_weaponYaw;
-                g_adjustWas[4]=g_weaponPitch; g_adjustWas[5]=g_weaponRollTrim;
-            }
-            g_adjustWaiting=true;
-            edf6vr::g_openxr.Buzz(0,0.30f,1.0f);
-            edf6vr::g_openxr.Buzz(1,0.30f,1.0f);
-            Log("ADJUST on. Left stick moves it, right stick turns it, triggers raise and lower, "
-                "grips roll it, right A keeps it, left A puts it back.");
-        }
+        g_adjust=Adjusting::Active;
+        g_adjustWaiting=true;
+        g_adjustClickHeld=true;
+        edf6vr::g_openxr.Buzz(0,0.30f,1.0f);
+        edf6vr::g_openxr.Buzz(1,0.30f,1.0f);
+        Log("ADJUST on from the VR setting, moving the %s. Left stick moves it, right stick turns it, triggers raise "
+            "and lower, grips roll it; right A keeps it, B or left A puts it back, a stick click resets it.",
+            g_handAdjust?"HAND model":"weapon");
         return true;
     }
 
-    // Nothing is read until the sticks have been let go.
-    //
-    // Getting in here means holding the left stick down, and the left stick down
-    // is also "move the weapon back" -- so the weapon set off backwards the
-    // instant the mode opened, driven by the very gesture that opened it.
+    // Nothing is read until everything has been let go: the A that chose the
+    // menu row is still down when this begins, and right A is "keep it".
     if(g_adjustWaiting) {
         const bool released=std::fabs(controls.stick[0][0])<0.2f
                          && std::fabs(controls.stick[0][1])<0.2f
                          && std::fabs(controls.stick[1][0])<0.2f
                          && std::fabs(controls.stick[1][1])<0.2f
-                         && controls.trigger[0]<0.2f && controls.trigger[1]<0.2f;
+                         && controls.trigger[0]<0.2f && controls.trigger[1]<0.2f
+                         && !controls.lower[0] && !controls.lower[1]
+                         && !controls.upper[0] && !controls.upper[1]
+                         && !controls.stickClick[0] && !controls.stickClick[1]
+                         && !controls.menu[0] && !controls.menu[1];
         if(!released) return true;
         g_adjustWaiting=false;
+        g_adjustClickHeld=false;
         edf6vr::g_openxr.Buzz(0,0.05f,0.5f);
     }
 
-    // Both sticks pressed in: back to where it started.
-    if(controls.stickClick[0] && controls.stickClick[1] && g_handAdjust) {
-        g_handTrim=edf6vr::HandTrim{};
+    // Either stick pressed in: back to the starting position, once a press.
+    // The press itself moves nothing (a stick is rarely clicked dead centre).
+    const bool click=controls.stickClick[0] || controls.stickClick[1];
+    if(click && !g_adjustClickHeld) {
+        if(g_handAdjust) {
+            g_handTrim=edf6vr::HandTrim{};
+            Log("ADJUST hand reset to its starting position");
+        } else {
+            g_weaponAhead=kWeaponAheadDefault;
+            g_weaponRight=kWeaponRightDefault;
+            g_weaponUp=kWeaponUpDefault;
+            constexpr float kDeg=3.14159265f/180.0f;
+            g_weaponYaw=kWeaponYawDefault*kDeg;
+            g_weaponPitch=kWeaponPitchDefault*kDeg;
+            g_weaponRollTrim=0;
+            Log("ADJUST weapon reset to its starting position");
+        }
         edf6vr::g_openxr.Buzz(0,0.15f,0.9f);
         edf6vr::g_openxr.Buzz(1,0.15f,0.9f);
-        Log("ADJUST hand reset to the controller");
-        return true;
     }
-    if(controls.stickClick[0] && controls.stickClick[1]) {
-        g_weaponAhead=kWeaponAheadDefault;
-        g_weaponRight=kWeaponRightDefault;
-        g_weaponUp=kWeaponUpDefault;
-        constexpr float kDeg=3.14159265f/180.0f;
-        g_weaponYaw=kWeaponYawDefault*kDeg;
-        g_weaponPitch=kWeaponPitchDefault*kDeg;
-        g_weaponRollTrim=0;
-        edf6vr::g_openxr.Buzz(0,0.15f,0.9f);
-        edf6vr::g_openxr.Buzz(1,0.15f,0.9f);
-        Log("ADJUST reset to the starting position");
-        return true;
-    }
+    g_adjustClickHeld=click;
+    if(click) return true;
+
+    const bool keep=controls.lower[1];                                            // right A
+    const bool putBack=!keep && (controls.lower[0] || controls.upper[0] || controls.upper[1]);   // left A (the game's B), either B
 
     // The stick means what the player sees, whatever the weapon is rolled to.
     //
@@ -1095,11 +1071,11 @@ bool Adjusting(const edf6vr::ControllerState& controls,bool handTracked,
         g_handTrim.pitchDegrees=std::clamp(g_handTrim.pitchDegrees+controls.stick[1][1]*turn,-180.0f,180.0f);
         g_handTrim.yawDegrees=std::clamp(g_handTrim.yawDegrees+controls.stick[1][0]*turn,-180.0f,180.0f);
         g_handTrim.rollDegrees=std::clamp(g_handTrim.rollDegrees+(controls.squeeze[1]-controls.squeeze[0])*turn,-180.0f,180.0f);
-        if(controls.lower[1]) {
+        if(keep) {
             RememberHandPlacement();
             edf6vr::g_openxr.Buzz(1,0.20f,1.0f);
             g_adjust=Adjusting::Off;
-        } else if(controls.lower[0]) {
+        } else if(putBack) {
             g_handTrim.ahead=g_adjustWas[0]; g_handTrim.right=g_adjustWas[1]; g_handTrim.up=g_adjustWas[2];
             g_handTrim.yawDegrees=g_adjustWas[3]; g_handTrim.pitchDegrees=g_adjustWas[4]; g_handTrim.rollDegrees=g_adjustWas[5];
             edf6vr::g_openxr.Buzz(0,0.20f,1.0f);
@@ -1123,11 +1099,11 @@ bool Adjusting(const edf6vr::ControllerState& controls,bool handTracked,
     const float twist=controls.squeeze[1]-controls.squeeze[0];
     g_weaponRollTrim=std::clamp(g_weaponRollTrim+twist*g_adjustTurnPerSecond*step,-3.14f,3.14f);
 
-    if(controls.lower[1]) {          // right A
+    if(keep) {
         RememberWeaponPlacement();
         edf6vr::g_openxr.Buzz(1,0.20f,1.0f);
         g_adjust=Adjusting::Off;
-    } else if(controls.lower[0]) {   // left A, which the game sees as B
+    } else if(putBack) {
         g_weaponAhead=g_adjustWas[0]; g_weaponRight=g_adjustWas[1];
         g_weaponUp=g_adjustWas[2];    g_weaponYaw=g_adjustWas[3];
         g_weaponPitch=g_adjustWas[4]; g_weaponRollTrim=g_adjustWas[5];
@@ -1220,10 +1196,8 @@ void BuildPad(const edf6vr::ControllerState& controlsIn,bool handTracked,
     g_turnStickUp.store(0,std::memory_order_relaxed);
     edf6vr::PadState pad{};
     if(g_padMode==0) {
-        if((g_heightHold.active && !g_heightHold.fired) || (g_adjustHold.active && !g_adjustHold.fired))
-            edf6vr::g_openxr.StopBuzz(0);
+        if(g_heightHold.active && !g_heightHold.fired) edf6vr::g_openxr.StopBuzz(0);
         g_heightHold={};
-        g_adjustHold={};
         pad.valid=false;                 // the bridge is off; the real pad is alone
         PublishControllerPad(pad,false);
         g_gestureOn=false;
@@ -1239,10 +1213,8 @@ void BuildPad(const edf6vr::ControllerState& controlsIn,bool handTracked,
     g_padHands[0]=controls.present[0];
     g_padHands[1]=controls.present[1];
     if(!controls.present[0] && !controls.present[1]) {
-        if((g_heightHold.active && !g_heightHold.fired) || (g_adjustHold.active && !g_adjustHold.fired))
-            edf6vr::g_openxr.StopBuzz(0);
+        if(g_heightHold.active && !g_heightHold.fired) edf6vr::g_openxr.StopBuzz(0);
         g_heightHold={};
-        g_adjustHold={};
         PublishControllerPad(pad,false);
         g_gestureOn=false;
         return;
@@ -1268,7 +1240,7 @@ void BuildPad(const edf6vr::ControllerState& controlsIn,bool handTracked,
     // The compact HUD's place has no gesture any more (the user, 2026-11-07: "UIの位置変更、側頭部で
     // スティック下を３秒入力を廃止。代わりにVR設定で切り替えられるようにして"): the Start menu's VR setting
     // (its Compact HUD row) and EDF6 VR setting.exe choose it.
-    if(Adjusting(controls,leftTracked && !holsterGrip,headXr,leftHandXr,headYaw)) {
+    if(Adjusting(controls)) {
         PublishControllerPad(pad,true);
         g_gestureOn=false;
         return;
@@ -2309,6 +2281,46 @@ void MergeShippedIni() noexcept {
     if(!data || !size) { g_iniMerge.failed=true; return; }
     g_iniReset=edf6vr::ResetOlderIni(data,size,g_iniPath,kSettingsRevision);
     g_iniMerge=edf6vr::MergeIniDefaults(data,size,g_iniPath);
+}
+void ReadHandSettings() noexcept;
+// Where the weapon sits on the hand ([VR] Weapon*), read at start and again
+// after the VR setting's reset row.
+void ReadWeaponPlacement() noexcept {
+    constexpr float kToRadians=3.14159265f/180.0f;
+    g_weaponAhead=ReadFloat(g_iniPath,L"WeaponAheadMetres",0.0f,-1.5f,1.5f,L"VR");
+    g_weaponRight=ReadFloat(g_iniPath,L"WeaponRightMetres",0.0f,-1.0f,1.0f,L"VR");
+    g_weaponUp=ReadFloat(g_iniPath,L"WeaponUpMetres",0.0f,-1.0f,1.0f,L"VR");
+    g_weaponYaw=ReadFloat(g_iniPath,L"WeaponYawDegrees",kWeaponYawDefault,-90.0f,90.0f,L"VR")*kToRadians;
+    g_weaponPitch=ReadFloat(g_iniPath,L"WeaponPitchDegrees",kWeaponPitchDefault,-90.0f,90.0f,L"VR")*kToRadians;
+    g_weaponRollTrim=ReadFloat(g_iniPath,L"WeaponRollDegrees",0.0f,-180.0f,180.0f,L"VR")*kToRadians;
+}
+// The VR setting's "reset hand and weapon position" row (the user, 2026-12-06: "手と銃を既定値にリセットの
+// ボタンも追加して"): the placement keys come out of the INI and the shipped-defaults merge puts them back as a
+// fresh install has them -- the weapon in [VR], the hand in [VR] and in the section of the controller in use.
+// Both are read again at once.
+void ResetPlacementToDefaults() noexcept {
+    if(!g_iniPath[0]) return;
+    static const wchar_t* const weaponKeys[]={L"WeaponAheadMetres",L"WeaponRightMetres",L"WeaponUpMetres",
+        L"WeaponYawDegrees",L"WeaponPitchDegrees",L"WeaponRollDegrees"};
+    static const wchar_t* const handKeys[]={L"HandRightMetres",L"HandUpMetres",L"HandAheadMetres",
+        L"HandYawDegrees",L"HandPitchDegrees",L"HandRollDegrees"};
+    wchar_t section[48]=L"VR";
+    const bool known=HandSection(section,48);
+    for(const auto* key:weaponKeys) WritePrivateProfileStringW(L"VR",key,nullptr,g_iniPath);
+    for(const auto* key:handKeys) {
+        WritePrivateProfileStringW(L"VR",key,nullptr,g_iniPath);
+        if(known) WritePrivateProfileStringW(section,key,nullptr,g_iniPath);
+    }
+    MergeShippedIni();
+    ReadWeaponPlacement();
+    if(g_adjust==Adjusting::Active) g_adjust=Adjusting::Off;
+    ReadHandSettings();
+    constexpr float kToDegrees=180.0f/3.14159265f;
+    Log("ADJUST placement reset to the shipped values (VR setting): weapon ahead=%.3f right=%.3f up=%.3f yaw=%.1f pitch=%.1f roll=%.1f; "
+        "hand [%ls] right=%.3f up=%.3f ahead=%.3f yaw=%.1f pitch=%.1f roll=%.1f; merge added=%u failed=%d",
+        g_weaponAhead,g_weaponRight,g_weaponUp,g_weaponYaw*kToDegrees,g_weaponPitch*kToDegrees,g_weaponRollTrim*kToDegrees,
+        section,g_handTrim.right,g_handTrim.up,g_handTrim.ahead,g_handTrim.yawDegrees,g_handTrim.pitchDegrees,g_handTrim.rollDegrees,
+        g_iniMerge.added,g_iniMerge.failed?1:0);
 }
 // [Diagnostics] CrewFigureTest*: the Proteus crew figure in an empty tandem
 // seat, for a solo look (live: the class and look can be changed in play).
@@ -7686,7 +7698,7 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
             g_iniReset.keptResolution?"; ForceWidth/ForceHeight carried over":"");
     else if(g_iniReset.failed)
         Log("INI could not be replaced with the new defaults (no backup possible?); the old file is kept and merged");
-    Log("EDF6VR 3.2.22 cockpit loading, with EDF6MultiSlot 1.6.16. Own laser-guided rockets keep their recoil/reload arm motions off the sync (guided_arm_hold.h: others' copies flew into cave ceilings).");
+    Log("EDF6VR 3.2.23 cockpit loading, with EDF6MultiSlot 1.6.16. Weapon/hand placement adjust starts from VR setting only (no temple hold), reset row, three rows out of the menu.");
     Log("CREWFIG figures %ls: %s",g_crewFolder.c_str(),GetFileAttributesW((g_crewFolder+L"\\version.txt").c_str())!=INVALID_FILE_ATTRIBUTES?"ready":"not generated (tools/edf6/crew_figures.py)");
     wchar_t host[MAX_PATH]{}; GetModuleFileNameW(nullptr,host,MAX_PATH);
     const auto slash=wcsrchr(host,L'\\');
@@ -7890,16 +7902,10 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
     g_weaponDouble=GetPrivateProfileIntW(L"VR",L"WeaponDouble",0,g_iniPath)!=0;
     g_weaponDoubleShift=ReadFloat(g_iniPath,L"WeaponDoubleShiftMetres",0.30f,-2.0f,2.0f,L"VR");
     g_weaponDoubleMark=static_cast<int>(GetPrivateProfileIntW(L"VR",L"WeaponDoubleMark",0,g_iniPath));
-    g_weaponAhead=ReadFloat(g_iniPath,L"WeaponAheadMetres",0.0f,-1.5f,1.5f,L"VR");
-    g_weaponRight=ReadFloat(g_iniPath,L"WeaponRightMetres",0.0f,-1.0f,1.0f,L"VR");
-    g_weaponUp=ReadFloat(g_iniPath,L"WeaponUpMetres",0.0f,-1.0f,1.0f,L"VR");
+    ReadWeaponPlacement();
     g_weaponRoll=GetPrivateProfileIntW(L"VR",L"WeaponRoll",1,g_iniPath)!=0;
     g_weaponRollSign=GetPrivateProfileIntW(L"VR",L"WeaponRollInvert",0,g_iniPath)!=0?-1.0f:1.0f;
     constexpr float kToRadians=3.14159265f/180.0f;
-    g_weaponYaw=ReadFloat(g_iniPath,L"WeaponYawDegrees",kWeaponYawDefault,-90.0f,90.0f,L"VR")*kToRadians;
-    g_weaponPitch=ReadFloat(g_iniPath,L"WeaponPitchDegrees",kWeaponPitchDefault,-90.0f,90.0f,L"VR")*kToRadians;
-    g_weaponRollTrim=ReadFloat(g_iniPath,L"WeaponRollDegrees",0.0f,-180.0f,180.0f,L"VR")*kToRadians;
-    g_adjustEnabled=GetPrivateProfileIntW(L"VR",L"WeaponAdjustGesture",1,g_iniPath)!=0;
     g_adjustMovePerSecond=ReadFloat(g_iniPath,L"WeaponAdjustMetresPerSecond",0.25f,0.02f,2.0f,L"VR");
     g_adjustTurnPerSecond=ReadFloat(g_iniPath,L"WeaponAdjustDegreesPerSecond",30.0f,2.0f,180.0f,L"VR")*kToRadians;
     g_twoHandAim=GetPrivateProfileIntW(L"VR",L"TwoHandAim",1,g_iniPath)!=0;

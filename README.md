@@ -123,11 +123,9 @@ The trigger, grip, buttons and sticks all change sides: you fire with the left t
 |---|---|
 | **D-pad / Start / Select** | Right controller beside the right side of your head |
 | **Recenter view (height)** | Left controller beside the left side of your head, stick **UP** for 3 s |
-| **Adjust weapon position** | Left controller beside your head, stick **RIGHT** for 3 s |
-| **Adjust hand position** | Left controller beside your head, stick **LEFT** for 3 s |
 | **Ranger dual wield** | Left hand behind your left shoulder / back, press grip. The reload button leaves dual wield and reloads. |
 
-In adjust mode: left stick moves, triggers raise/lower, right stick turns, grips roll. **Right A** saves, **Left A/X** cancels, clicking **both sticks** resets. Hand position is saved per controller type (Index, Quest, ...).
+**Adjust weapon / hand position**: Start menu > **VR setting** > **Adjust weapon position** / **Adjust hand position**. The menus close and the game resumes in adjust mode: left stick moves, triggers raise/lower, right stick turns, grips roll. **Right A** saves, **B** or **Left A/X** cancels, clicking **either stick** resets. Hand position is saved per controller type (Index, Quest, ...). **Reset hand and weapon position** in the same menu puts both back to the shipped values.
 
 ### Keys
 | Key | |

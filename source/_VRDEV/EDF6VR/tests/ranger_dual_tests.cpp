@@ -1532,14 +1532,14 @@ int wmain(int argc,wchar_t** argv) {
     DualAt<unsigned>(soldier,0x5D0)=4;CHECK(!RangerMayFire(soldier));DualAt<unsigned>(soldier,0x5D0)=0;
     DualAt<int>(soldier,0x198C)=1;CHECK(!RangerMayFire(soldier));DualAt<int>(soldier,0x198C)=0;CHECK(RangerMayFire(soldier));
     edf6vr::ControllerState controls{};controls.present[0]=controls.present[1]=true;
-    g_padMode=1;g_adjustEnabled=false;g_rangerHolster={};g_gripHeld[0]=false;
+    g_padMode=1;g_rangerHolster={};g_gripHeld[0]=false;
     controls.trigger[0]=1;controls.squeeze[0]=1;g_padSeenButtons=0;g_padSeenLeft=0;
     const unsigned serial=g_dualToggleSerial.load();
-    g_adjustEnabled=true;g_adjust=Adjusting::Counting;
+    g_adjust=Adjusting::Off;g_adjustRequest=0;
     controls.stick[0][1]=-1;g_dualCancel=false;
     BuildPad(controls,true,head,right,left,0,true);
     CHECK(g_dualToggleSerial.load()==serial+1);CHECK(!(g_padSeenButtons&kPadLeftShoulder) && g_padSeenLeft==0);
-    CHECK(edf6vr::capturedTestPad.leftY<-30000 && g_adjust!=Adjusting::Counting && !g_dualCancel.load());
+    CHECK(edf6vr::capturedTestPad.leftY<-30000 && g_adjust==Adjusting::Off && !g_dualCancel.load());
     controls.stick[0][1]=1;
     BuildPad(controls,true,head,right,left,0,true);CHECK(g_dualToggleSerial.load()==serial+1);
     CHECK(edf6vr::capturedTestPad.leftY>30000 && !g_heightHold.active && !g_dualCancel.load());

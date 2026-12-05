@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stage_hdtexture
 GAME = ROOT.parent.parent
-VERSION = '3.2.22'
+VERSION = '3.2.23'
 # The online co-op mod built in _MultislotDEV, taken from its own release ZIP
 # unchanged (its own package.ps1 pins the same loader hash).
 MULTISLOT_ZIP = GAME/'_MultislotDEV/release/EDF6MultiSlot-1.6.16.zip'
@@ -142,6 +142,10 @@ MULTISLOT_DLL_SHA = 'CAB38C04D83AB6E1B7F13D2DEF0AFFCE018492214D98430BEF53F8E9EBF
 # ようにできる？ ... まとめるのは上のメニューの件を対応してからにして ... 言語選択で日本語とそれ以外（英語）で表示言語別けてね"):
 # "VR setting" in the Start menu (src/vr_menu.h, vr_menu_items.h, menu_assets.rc; layouts made by tools/make_vr_menu.py
 # from Root.cpk into assets/ui, never published; [VR] PauseMenuVrSetting).
+# 3.2.23 (the user: "アップして"; +0.0.1): the weapon/hand placement adjust starts only from the Start menu's VR setting
+# (the left-temple stick hold fired mid-mission and saved the hand 30 cm off); right A keeps, B or left A puts back,
+# either stick click resets; a "reset hand and weapon position" row; recoil, shot vibration and the desktop mirror
+# left the in-game menu (still in EDF6 VR setting.exe). EDF6MultiSlot unchanged (1.6.16).
 # 3.2.22 (the user: "アップして"; +0.0.1): this player's own laser-guided rockets (Goliath ZD, Leopard and Ibis guided
 # rockets) no longer play the recoil and reload arm motions (guided_arm_hold.h, [VR] GuidedArmHold): the others steer
 # their copy at the laser of their copy of this player, and those motions swung it into cave ceilings. EDF6MultiSlot
@@ -231,9 +235,9 @@ MULTISLOT_DLL_SHA = 'CAB38C04D83AB6E1B7F13D2DEF0AFFCE018492214D98430BEF53F8E9EBF
 # its rows on a row's own background, and [VR] ShotBuzz 1 as the default ("射撃振動１を規定にして"); "修正したらこちらへの
 # 確認無しでアップして".
 # EDF6MultiSlot 1.6.9 as in 3.1.10.
-# VERIFIED_* below: the 3.2.22 build (VS2019 + SDK 10.0.19041.0, 65/65 tests; deployed in the game folder).
-VERIFIED_VR_SHA = '3AA17318CE3DDB51A3DF50EB51C1256A9D091F61E3C3B1E67AE0836D566793EF'
-VERIFIED_SETTINGS_SHA = 'AE3F2584ECEC90598817B7DC0A0972C2BD473CB948213F0B0931E8E9B4C5B189'
+# VERIFIED_* below: the 3.2.23 build (VS2019 + SDK 10.0.19041.0, 65/65 tests; deployed in the game folder).
+VERIFIED_VR_SHA = 'DEBE8C74C16956603E854E9A58DB1F619969B391BC8F07A9F43B1D1542EEA05B'
+VERIFIED_SETTINGS_SHA = '892F08106E4BDC12B92029D4FC50ACEE267779D38A0DAAA720283D49D4602CB3'
 
 def sha(data):
     return hashlib.sha256(data).hexdigest().upper()

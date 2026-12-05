@@ -29,7 +29,7 @@ void ReadHandSettings() noexcept {
     g_handPassMask=static_cast<unsigned>(GetPrivateProfileIntW(L"VR",L"HandPassMask",static_cast<int>(g_handPassMask),g_iniPath));
     g_handRelaxed=ReadFloat(g_iniPath,L"HandRelaxed",g_handRelaxed,0.0f,0.9f,L"VR");
     g_handCurlInvert=GetPrivateProfileIntW(L"VR",L"HandCurlInvert",g_handCurlInvert,g_iniPath)!=0;
-    // While the adjust gesture is moving the hand, the file still holds the old
+    // While the adjust mode is moving the hand, the file still holds the old
     // numbers; reading them back would undo every nudge within seconds.
     if(g_handAdjust && g_adjust==Adjusting::Active) return;
     // [VR] first, then the section for the controller in use on top of it.

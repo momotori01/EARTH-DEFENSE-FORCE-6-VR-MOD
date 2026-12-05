@@ -7,7 +7,8 @@
 // 2026-10-12: "exe内でゲーム中でも変更できる項目は、スタートメニューにVRsettingの項目を
 // 追加してゲーム中に切り替えられるようにできる？"); the rest stay in EDF6 VR setting.exe:
 // VR mode, picture size, HD textures, crew figures, gun hand, VR cockpit,
-// lighter Kurul shots. The order is the order of ROWS in tools/make_vr_menu.py,
+// lighter Kurul shots, and -- taken out of this menu on the user's word,
+// 2026-12-06 -- recoil, shot vibration and the desktop mirror. The order is the order of ROWS in tools/make_vr_menu.py,
 // which writes the rows' names into the layouts.
 #include <cmath>
 #include <cwchar>
@@ -18,6 +19,7 @@ enum class VrMenuKind {
     OnOff,    // the mod reads it as "not 0"
     Choice,   // whole numbers, each with a name
     Number,   // steps of a number; a value between two steps is shown as it is
+    Action,   // no setting: a press starts something (key names it) and closes the menus
 };
 struct VrMenuState {
     const wchar_t* value;    // written under the row's key
@@ -44,6 +46,17 @@ struct VrMenuItem {
         {L"1",nullptr,L"1 (the game's own)",L"1（ゲーム本来の太さ）"},{L"1.5"},{L"2"}}}
 
 constexpr VrMenuItem kVrMenuItems[]={
+    // The weapon and hand placement adjust starts here and nowhere else (the user,
+    // 2026-12-06: "側頭部長押しで調整機能は削除。VR設定から起動して調整"): a press
+    // closes the menus and the adjust mode begins (vr_menu.h, plugin.cpp Adjusting).
+    {VrMenuKind::Action,nullptr,L"AdjustWeapon",nullptr,nullptr,nullptr,1,1,{
+        {L"",nullptr,L"Press to start (A keep, B cancel)",L"押すと開始（A決定・Bキャンセル）"}}},
+    {VrMenuKind::Action,nullptr,L"AdjustHand",nullptr,nullptr,nullptr,1,1,{
+        {L"",nullptr,L"Press to start (A keep, B cancel)",L"押すと開始（A決定・Bキャンセル）"}}},
+    // Both back to the shipped values at once (the user, 2026-12-06: "手と銃を既定値にリセットのボタンも追加して");
+    // the menu stays open and the row says it was done.
+    {VrMenuKind::Action,nullptr,L"ResetPlacement",nullptr,nullptr,nullptr,1,1,{
+        {L"",nullptr,L"Press to reset",L"押すとリセット"}}},
     {VrMenuKind::Choice,L"VR",L"ScopeMode",L"1",nullptr,nullptr,3,3,{
         {L"1",nullptr,L"Native (sharp)",L"ネイティブ（高画質）"},
         {L"2",nullptr,L"Digital (no FPS cost)",L"デジタル（FPSに影響なし）"},
@@ -63,10 +76,6 @@ constexpr VrMenuItem kVrMenuItems[]={
         {L"0",nullptr,L"Off (smooth turning)",L"オフ（なめらかに旋回）"},
         {L"45",nullptr,L"45 degrees",L"45度"},{L"90",nullptr,L"90 degrees",L"90度"},
         {L"135",nullptr,L"135 degrees",L"135度"},{L"180",nullptr,L"180 degrees",L"180度"}}},
-    EDF6VR_MENU_ONOFF(L"VR",L"RecoilKick",L"1"),
-    {VrMenuKind::Number,L"VR",L"ShotBuzz",L"1",nullptr,nullptr,5,5,{
-        {L"0",nullptr,L"0 (off)",L"0（オフ）"},{L"0.25"},{L"0.5"},{L"0.75"},
-        {L"1",nullptr,L"1 (normal)",L"1（標準）"}}},
     {VrMenuKind::Number,L"Render",L"ReticleScale",L"0.5",nullptr,nullptr,6,6,{
         {L"0.25"},{L"0.5",nullptr,L"0.5 (normal)",L"0.5（標準）"},{L"0.75"},{L"1"},{L"1.5"},{L"2"}}},
     {VrMenuKind::Choice,L"Render",L"UiCluster",L"1",L"UiClusterPlace",L"0",4,4,{
@@ -74,7 +83,6 @@ constexpr VrMenuItem kVrMenuItems[]={
         {L"1",L"1",L"On: right wrist",L"オン：右手首"},
         {L"1",L"2",L"On: left wrist",L"オン：左手首"},
         {L"0",nullptr,L"Off (the game's full-size HUD)",L"オフ（ゲーム本来のHUD）"}}},
-    EDF6VR_MENU_ONOFF(L"Render",L"DesktopMirror",L"1"),
     EDF6VR_MENU_LINE(L"LaserSightWidth",L"0.1"),
     EDF6VR_MENU_LINE(L"ThrowGuideWidth",L"0.2"),
     EDF6VR_MENU_LINE(L"VehicleAimLineWidth",L"0.3"),
@@ -100,6 +108,7 @@ inline bool VrMenuNumber(const wchar_t* text,double& out) noexcept {
 // The state the INI's values are in, or -1 when they are none of the row's
 // (typed by hand, or a number between two steps).
 inline int VrMenuStateOf(const VrMenuItem& item,const wchar_t* value,const wchar_t* value2) noexcept {
+    if(item.kind==VrMenuKind::Action) return 0;
     if(item.kind==VrMenuKind::Number) {
         double now=0;
         if(!VrMenuNumber(value,now)) return -1;
@@ -122,6 +131,7 @@ inline int VrMenuStateOf(const VrMenuItem& item,const wchar_t* value,const wchar
 // The state a press goes to: the next one round the cycle; from a number
 // between two steps, the step above it; from anything else unknown, the first.
 inline int VrMenuNext(const VrMenuItem& item,int state,const wchar_t* value) noexcept {
+    if(item.kind==VrMenuKind::Action) return 0;
     if(state>=0) return state+1<item.cycle?state+1:0;
     double now=0;
     if(item.kind==VrMenuKind::Number && VrMenuNumber(value,now))

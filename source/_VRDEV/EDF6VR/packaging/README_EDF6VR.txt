@@ -1,5 +1,20 @@
-﻿EDF6VR 3.2.22
+﻿EDF6VR 3.2.23
 =============================
+
+CHANGES IN 3.2.23
+Changes:
+- The weapon and hand position adjust now starts only from the Start
+  menu's VR setting: "Adjust weapon position" or "Adjust hand position".
+  The menus close and the game resumes in adjust mode. The old gesture
+  (left controller beside the head, stick held left or right for three
+  seconds) could start in the middle of a fight and save the hand far off;
+  it is gone. Right A keeps the change, B (either controller) or left A/X
+  puts it back, and clicking either stick resets it to the default.
+- New in VR setting: "Reset hand and weapon position" puts both back to
+  the shipped values at once.
+- Recoil, shot vibration and the desktop mirror left the in-game VR
+  setting menu to keep it short. They are still in EDF6 VR setting.exe.
+- EDF6MultiSlot is unchanged (1.6.16).
 
 CHANGES IN 3.2.22
 Fixes:
@@ -1052,7 +1067,7 @@ This Ranger-only feature recreates alternating fire between two weapons in VR.
 - This uses actual shots, not the combined rate of both hands. Low-rate weapons
   can be fired alternately without the other hand adding to their recoil.
 - You can move while reaching the holster. Grip takes priority over pending
-  left-stick reset/adjustment holds. Finish active placement editing before
+  left-stick view height holds. Finish active placement editing before
   using the dual-wield toggle. Other classes do not gain this feature.
 
 Fencer: each weapon aims with its own controller. The right hand is the game's
@@ -1079,18 +1094,21 @@ temple makes the left stick click Start/Menu too, wherever the right hand is. Ke
 not physically against, the headset. The zone is relative to head orientation.
 
 WEAPON / HAND POSITION AND ANGLE ADJUSTMENT
-1. In a safe place, hold the LEFT controller beside either temple.
-2. Hold the LEFT stick RIGHT continuously for THREE seconds to adjust the
-   WEAPON, or LEFT for three seconds to adjust the HAND model. Continuous
-   vibration confirms the hold is being received. Releasing the stick or
-   leaving the temple before three seconds cancels it; nothing is changed.
-3. Both controllers vibrate. Release both sticks and triggers to begin editing.
-4. Left stick left/right: shift weapon sideways. Up/down: forward/backward.
+1. In a safe place, open the Start menu, choose "VR setting", then "Adjust
+   weapon position" or "Adjust hand position" (the first two rows). The menus
+   close and the game resumes in adjust mode. There is no gesture for it any
+   more, so it cannot start by accident in a fight.
+2. Both controllers vibrate. Release all buttons, both sticks and triggers to
+   begin editing.
+3. Left stick left/right: shift sideways. Up/down: forward/backward.
    Right trigger: raise. Left trigger: lower.
    Right stick left/right: yaw. Up/down: pitch.
    Right/left grip: roll in opposite directions.
-5. Right A: SAVE and exit. Left A (Index) / left X (Quest): CANCEL and exit.
-   Clicking BOTH sticks resets the placement to its default; save to keep it.
+4. Right A: SAVE and exit. B (either controller; Y on the left Quest
+   controller) or left A (Index) / left X (Quest): CANCEL and exit.
+   Clicking EITHER stick resets the placement to its default; save to keep it.
+"Reset hand and weapon position" (the third row of VR setting) puts both back
+to the shipped values at once and saves them; the menu stays open.
 
 Movement stays active during adjustment; other normal gamepad actions are
 reserved for editing. The game itself is not paused.
