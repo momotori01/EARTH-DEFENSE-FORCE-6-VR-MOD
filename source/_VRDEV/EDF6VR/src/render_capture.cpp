@@ -1,4 +1,5 @@
 #include "render_capture.h"
+#include "depth_probe.h"
 #include "image_profile.h"
 #include "frame_profile.h"
 
@@ -172,6 +173,7 @@ HRESULT STDMETHODCALLTYPE HookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
     const auto delivered=PerfNow();
     const HRESULT result=g_originalPresent(chain,interval,flags);
+    RebindDepthProbe(); // an overlay inside Present may have cost the context its hook
     const auto end=PerfNow();
     perf.Add(PerfStage::Deliver,delivered-start);
     perf.Add(PerfStage::NativePresent,end-delivered);
@@ -199,6 +201,7 @@ HRESULT STDMETHODCALLTYPE HookPresent1(IDXGISwapChain1* chain,UINT interval,UINT
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
     const auto delivered=PerfNow();
     const HRESULT result=g_originalPresent1(chain,interval,flags,parameters);
+    RebindDepthProbe();
     const auto end=PerfNow();
     perf.Add(PerfStage::Deliver1,delivered-start);
     perf.Add(PerfStage::NativePresent1,end-delivered);

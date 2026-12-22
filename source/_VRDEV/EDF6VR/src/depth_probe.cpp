@@ -568,6 +568,22 @@ bool InstallDepthProbe(CaptureLogger log) noexcept {
 
 bool DepthProbeInstalled() noexcept { return g_installed.load(); }
 
+void RebindDepthProbe() noexcept {
+    if(!g_installed.load(std::memory_order_relaxed) || !g_table) return;
+    auto current=g_table[kOMSetRenderTargetsSlot];
+    // Another module's hook in the slot is left alone; only the runtime's own entry is taken over again.
+    if(current==reinterpret_cast<void*>(&HookOMSetRenderTargets) || !InD3d11(current)) return;
+    // After a state swap the table holds stand-ins, and the first call of any kind makes the runtime write the real
+    // entries over all of it. Make that call here (a read of the viewport count), or it would take the hook again.
+    if(auto* context=UiCaptureContext()) { UINT count=0; context->RSGetViewports(&count,nullptr); }
+    current=g_table[kOMSetRenderTargetsSlot];
+    if(!InD3d11(current)) return;
+    g_original=reinterpret_cast<OMSetRenderTargetsFn>(current);
+    bool changed=false;
+    ReplacePointer(&g_table[kOMSetRenderTargetsSlot],current,reinterpret_cast<void*>(&HookOMSetRenderTargets),changed);
+    if(changed) g_rebinds.fetch_add(1,std::memory_order_relaxed);
+}
+
 void NoteModelDraw() noexcept {
     if(!g_installed.load(std::memory_order_relaxed)) return;
     g_modelDraws.fetch_add(1,std::memory_order_relaxed);
@@ -698,22 +714,9 @@ void ReportDepthProbe(CaptureLogger log) noexcept {
         log(line);
         return;
     }
-    // The runtime rewrites its own dispatch entries, so the hook has to be put
-    // back whenever it is found gone rather than assumed to still be there.
-    bool bound=false;
-    if(g_table && Readable(g_table,(kHighestSlot+1)*sizeof(void*))) {
-        bound=g_table[kOMSetRenderTargetsSlot]==reinterpret_cast<void*>(&HookOMSetRenderTargets);
-        if(!bound) {
-            auto current=g_table[kOMSetRenderTargetsSlot];
-            if(InD3d11(current)) {
-                g_original=reinterpret_cast<OMSetRenderTargetsFn>(current);
-                bool changed=false;
-                ReplacePointer(&g_table[kOMSetRenderTargetsSlot],current,
-                               reinterpret_cast<void*>(&HookOMSetRenderTargets),changed);
-                if(changed) g_rebinds.fetch_add(1,std::memory_order_relaxed);
-            }
-        }
-    }
+    // Report only: the render thread puts the hook back (RebindDepthProbe, after every Present).
+    const bool bound=g_table && Readable(g_table,(kHighestSlot+1)*sizeof(void*))
+        && g_table[kOMSetRenderTargetsSlot]==reinterpret_cast<void*>(&HookOMSetRenderTargets);
     Target copy[kMaxTargets]{};
     int count=0;
     unsigned long long overflow=0,frameNumber=0,sceneDraws=0,switches=0;

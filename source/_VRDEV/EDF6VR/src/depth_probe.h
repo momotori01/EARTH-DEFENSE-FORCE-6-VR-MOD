@@ -18,6 +18,10 @@ namespace edf6vr {
 // Off unless the INI asks for it. Install only after the game has its device.
 bool InstallDepthProbe(CaptureLogger) noexcept;
 bool DepthProbeInstalled() noexcept;
+// Render thread, after the native Present returns. The D3D11 runtime writes its own entries back into the context's
+// dispatch table when an overlay that draws inside Present swaps the context state (Discord's since 2026-12-21,
+// every frame). Without the hook the HUD is never captured and the headset shows the world with no UI.
+void RebindDepthProbe() noexcept;
 // Called from EDF6's own model draw hook. D3D11 rewrites the draw entries in
 // its context dispatch table as its state changes, so counting draws there
 // does not hold; the game's own draw does.

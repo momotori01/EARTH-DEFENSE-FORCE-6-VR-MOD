@@ -2,9 +2,14 @@
 // textures. No game, headset, or runtime hooks are needed.
 #include "../src/depth_probe.cpp"
 #include <cstdio>
+#include <d3d11_1.h>
 using namespace edf6vr;
 static int failures=0;
 #define CHECK(x) do { if(!(x)) { std::printf("FAIL %d: %s\n",__LINE__,#x); ++failures; } } while(false)
+
+static void* g_nativeState[2]{}; // the runtime's own OMSetBlendState / OMSetDepthStencilState entries
+static void* blendForTest() { return g_nativeState[0]; }
+static void* depthForTest() { return g_nativeState[1]; }
 
 // Model a COM view address recycled by the game for a new resource. Only the
 // two methods used by Resolve are needed; all other methods are ordinary COM.
@@ -106,6 +111,67 @@ void TestDirectUiWithoutLegacyCopies(ID3D11Device* device,ID3D11DeviceContext* c
     ctx->OMSetRenderTargets(0,nullptr,nullptr);
     target->Release();colour->Release();
 }
+// An overlay that draws inside Present (Discord's, 2026-12-21) swaps the context state every frame, and the runtime
+// writes its own dispatch entries back over the hooks. The next frame must still capture the HUD.
+void TestHudSurvivesOverlay(ID3D11Device* device,ID3D11DeviceContext* ctx) {
+    ID3D11Texture2D* colour=nullptr;ID3D11RenderTargetView* target=nullptr;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=64;desc.Height=48;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&colour)));
+    CHECK(SUCCEEDED(device->CreateRenderTargetView(colour,nullptr,&target)));
+    if(!colour || !target) return;
+    // Install as InstallDepthProbe does; the earlier test left its state hooks in the same table.
+    auto** table=*reinterpret_cast<void***>(ctx);
+    CHECK(InD3d11(table[kOMSetRenderTargetsSlot]));
+    void* const native[]={table[kOMSetRenderTargetsSlot],reinterpret_cast<void*>(blendForTest()),reinterpret_cast<void*>(depthForTest())};
+    g_table=table;g_original=reinterpret_cast<OMSetRenderTargetsFn>(native[0]);
+    bool changed=false;
+    ReplacePointer(&table[kOMSetRenderTargetsSlot],native[0],reinterpret_cast<void*>(&HookOMSetRenderTargets),changed);
+    CHECK(changed);
+    SetLegacyPreUiCapture(false);EnableUiCapture(true);NoteBackBuffer(colour);
+    // One frame through the context's own dispatch, as the game draws it.
+    auto frame=[&]() {
+        for(int i=0;i<3;++i) { ctx->OMSetRenderTargets(1,&target,nullptr);NoteUiGate(true); }
+        NoteBackBuffer(colour);
+        return UiTexture()!=nullptr;
+    };
+    CHECK(frame());
+    const auto rebinds=g_rebinds.load();
+    RebindDepthProbe();CHECK(g_rebinds.load()==rebinds); // Still in place: nothing to do.
+    auto lose=[&]() { table[kOMSetRenderTargetsSlot]=native[0];table[35]=native[1];table[36]=native[2]; };
+    lose();CHECK(!frame()); // The fault the user saw: no hook, no HUD.
+    for(int i=0;i<5;++i) { RebindDepthProbe();CHECK(frame());lose(); }
+    CHECK(g_rebinds.load()==rebinds+5);
+    RebindDepthProbe();
+    // The real thing: a state swap on the real runtime, as an overlay does it.
+    ID3D11Device1* device1=nullptr;ID3D11DeviceContext1* ctx1=nullptr;
+    if(SUCCEEDED(device->QueryInterface(__uuidof(ID3D11Device1),reinterpret_cast<void**>(&device1)))
+       && SUCCEEDED(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1),reinterpret_cast<void**>(&ctx1)))) {
+        const D3D_FEATURE_LEVEL level=device->GetFeatureLevel();D3D_FEATURE_LEVEL chosen{};
+        ID3DDeviceContextState *own=nullptr,*before=nullptr;
+        CHECK(SUCCEEDED(device1->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device1),&chosen,&own)));
+        int lost=0;
+        for(int i=0;own && i<5;++i) {
+            ctx1->SwapDeviceContextState(own,&before);
+            ctx->OMSetRenderTargets(1,&target,nullptr);ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ctx1->SwapDeviceContextState(before,nullptr);
+            if(before) { before->Release();before=nullptr; }
+            if(table[kOMSetRenderTargetsSlot]!=reinterpret_cast<void*>(&HookOMSetRenderTargets)) ++lost;
+            NoteBackBuffer(colour); // drop what the overlay's own binds counted
+            RebindDepthProbe();CHECK(frame());CHECK(g_preUiBindsLast==3); // every bind, not only the first
+        }
+        std::printf("Context state swaps that cost the hook: %d of 5\n",lost);
+        if(own) own->Release();
+    }
+    if(ctx1) ctx1->Release();if(device1) device1->Release();
+    // A foreign hook in the slot is not ours to replace.
+    void* const foreign=reinterpret_cast<void*>(&TestHudSurvivesOverlay);
+    table[kOMSetRenderTargetsSlot]=foreign;RebindDepthProbe();CHECK(table[kOMSetRenderTargetsSlot]==foreign);
+    lose();g_table=nullptr;
+    EnableUiCapture(false);NoteBackBuffer(nullptr);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);target->Release();colour->Release();
+}
 int main() {
     ID3D11Device* device=nullptr; ID3D11DeviceContext* ctx=nullptr;
     D3D_FEATURE_LEVEL level{};
@@ -159,7 +225,10 @@ int main() {
     draw(oldView,100);draw(freshView,1);NoteBackBuffer(fresh);CHECK(SceneDepth()==fresh);
     oldView->Release();old->Release();freshView->Release();fresh->Release();
     g_hudless->Release();g_hudless=nullptr;
+    void** const fresh33=*reinterpret_cast<void***>(ctx);
+    g_nativeState[0]=fresh33[35];g_nativeState[1]=fresh33[36]; // before any hook of ours
     TestDirectUiWithoutLegacyCopies(device,ctx);
+    TestHudSurvivesOverlay(device,ctx);
     for(auto& row:g_targets) if(row.held) { row.held->Release();row={}; }
     ctx->Release();device->Release();
     std::printf("Depth frame selection / recycled views / 70 sorties / direct HUD without legacy copies: %d failures\n",failures);

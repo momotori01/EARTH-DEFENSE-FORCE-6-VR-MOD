@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stage_hdtexture
 GAME = ROOT.parent.parent
-VERSION = '3.2.23'
+VERSION = '3.2.24'
 # The online co-op mod built in _MultislotDEV, taken from its own release ZIP
 # unchanged (its own package.ps1 pins the same loader hash).
 MULTISLOT_ZIP = GAME/'_MultislotDEV/release/EDF6MultiSlot-1.6.16.zip'
@@ -142,6 +142,10 @@ MULTISLOT_DLL_SHA = 'CAB38C04D83AB6E1B7F13D2DEF0AFFCE018492214D98430BEF53F8E9EBF
 # ようにできる？ ... まとめるのは上のメニューの件を対応してからにして ... 言語選択で日本語とそれ以外（英語）で表示言語別けてね"):
 # "VR setting" in the Start menu (src/vr_menu.h, vr_menu_items.h, menu_assets.rc; layouts made by tools/make_vr_menu.py
 # from Root.cpk into assets/ui, never published; [VR] PauseMenuVrSetting).
+# 3.2.24 (the user: "アップして"; +0.0.1): no HUD in the headset with Discord's in-game overlay (its 2026-12-21 update
+# swaps the D3D11 context state inside Present every frame, and the runtime then writes its own entries over the
+# OMSetRenderTargets hook); the hook is put back after every Present, once the table has settled. Hardware-checked
+# 2026-12-21 23:40-00:22 with the overlay on (bound=1, redirect=direct). EDF6MultiSlot unchanged (1.6.16).
 # 3.2.23 (the user: "アップして"; +0.0.1): the weapon/hand placement adjust starts only from the Start menu's VR setting
 # (the left-temple stick hold fired mid-mission and saved the hand 30 cm off); right A keeps, B or left A puts back,
 # either stick click resets; a "reset hand and weapon position" row; recoil, shot vibration and the desktop mirror
@@ -235,9 +239,9 @@ MULTISLOT_DLL_SHA = 'CAB38C04D83AB6E1B7F13D2DEF0AFFCE018492214D98430BEF53F8E9EBF
 # its rows on a row's own background, and [VR] ShotBuzz 1 as the default ("射撃振動１を規定にして"); "修正したらこちらへの
 # 確認無しでアップして".
 # EDF6MultiSlot 1.6.9 as in 3.1.10.
-# VERIFIED_* below: the 3.2.23 build (VS2019 + SDK 10.0.19041.0, 65/65 tests; deployed in the game folder).
-VERIFIED_VR_SHA = 'DEBE8C74C16956603E854E9A58DB1F619969B391BC8F07A9F43B1D1542EEA05B'
-VERIFIED_SETTINGS_SHA = '892F08106E4BDC12B92029D4FC50ACEE267779D38A0DAAA720283D49D4602CB3'
+# VERIFIED_* below: the 3.2.24 build (VS2019 + SDK 10.0.19041.0, 65/65 tests; deployed in the game folder).
+VERIFIED_VR_SHA = '56E61C523A6072E7AD1B5C03FE1A6690434E0561626B5BBEC7256005297C1331'
+VERIFIED_SETTINGS_SHA = '39AD13C51EB1E7FA528A654B526D3B8A5B686AE44135E04AC0A6B7DE7C617B11'
 
 def sha(data):
     return hashlib.sha256(data).hexdigest().upper()
