@@ -1575,6 +1575,7 @@ bool ArmFireSites() noexcept;
 void ReportFireSites() noexcept;
 DWORD g_frameLoopThread=0;      // the thread the frame loop and our camera hook share
 ULONGLONG g_limiterChanges=0;
+bool g_limiterOurs=false;       // the wait is out because this plugin took it out
 ULONGLONG g_missionSeen=0;
 bool g_describeSwapChain=true, g_captureDevice=true, g_headsetDisplay=false;
 bool g_firingPresentationTrace=false;
@@ -1845,9 +1846,10 @@ bool WriteCameraFov(void* camera,float radians) noexcept {
     } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool SetLimiterRemoved(bool removed) noexcept {
+// onLoop: the caller is a call out of the frame loop itself (HookFrameTicks).
+bool SetLimiterRemoved(bool removed,bool onLoop=false) noexcept {
     __try {
-        if(GetCurrentThreadId()!=g_frameLoopThread || !g_frameLoopThread) return false;
+        if(!onLoop && (GetCurrentThreadId()!=g_frameLoopThread || !g_frameLoopThread)) return false;
         const unsigned char nops[]={0x90,0x90,0x90,0x90,0x90,0x90};
         const unsigned char originalSleep[]={0xFF,0x15,0xBD,0x27,0x5B,0x00};
         const unsigned char originalBranch[]={0x74,0xEA};
@@ -1866,6 +1868,7 @@ bool SetLimiterRemoved(bool removed) noexcept {
         VirtualProtect(sleepCall,0x10,previous,&restored);
         FlushInstructionCache(GetCurrentProcess(),sleepCall,0x10);
         ++g_limiterChanges;
+        g_limiterOurs=removed;
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1899,6 +1902,51 @@ void UpdateMissionFpsLimit(bool live,ULONGLONG now) noexcept {
         }
     }
     g_limiterState=state;
+}
+
+// The menus at the headset's rate from the start, not only after the first
+// mission (the user, 2026-12-22: "ゲーム初回起動時、ロビーで選択肢がカクつく。
+// 一度出撃して帰ると治る").
+//
+// The game's own wait holds the frame loop at 60 a second; a 75 Hz headset then
+// shows every fourth menu frame twice. The first mission takes the wait out
+// (UpdateMissionFpsLimit), and nothing puts it back in the lobby, where no
+// player camera updates: the log's pad reads, one a loop, run at 60 a second
+// before the first mission and at 75 in every lobby after it (12-21 and 12-22).
+//
+// So the wait also goes while the runtime paces the frames (xrWaitFrame within
+// the last half second), and comes back once it has not for two seconds: with
+// neither, the loop runs free and the menu cursor with it. In a mission the
+// wait is UpdateMissionFpsLimit's. Called from inside the frame loop, on its
+// thread and ahead of the bytes it changes (HookFrameTicks).
+ULONGLONG g_menuUnpacedSince=0,g_nextMenuLimiterAttempt=0;
+void UpdateMenuFpsLimit(bool paced,ULONGLONG now) noexcept {
+    if(paced || (g_missionSeen && now-g_missionSeen<=2500)) g_menuUnpacedSince=0;
+    else if(!g_menuUnpacedSince) g_menuUnpacedSince=now;
+    if(g_missionSeen && now-g_missionSeen<=2500) return;
+    const bool remove=g_removeFpsLimit && paced && !g_limiterOurs;
+    const bool restore=g_limiterOurs && !paced && now-g_menuUnpacedSince>2000;
+    if((!remove && !restore) || now<g_nextMenuLimiterAttempt) return;
+    g_nextMenuLimiterAttempt=now+1000;
+    int sleepNop=0,branchNop=0;
+    if(ReadLimiterState(sleepNop,branchNop)!=(remove?1:2) || !SetLimiterRemoved(remove,true)) return;
+    g_limiterState=remove?2:1;
+    Log(remove?"FPSLIMIT menus: internal 60fps wait REMOVED; the headset paces the frames"
+              :"FPSLIMIT menus: stock wait RESTORED; the headset has not paced a frame for two seconds");
+}
+// 11DAE60, the 60ths of a second gone by since the last frame, asked once a
+// frame at 11A2F4F just ahead of the wait.
+using FrameTicksFn=unsigned(__fastcall*)();
+FrameTicksFn g_frameTicksOriginal=nullptr;
+unsigned __fastcall HookFrameTicks() noexcept {
+    const ULONGLONG now=GetTickCount64(),at=edf6vr::g_openxr.PacedAt();
+    UpdateMenuFpsLimit(at && at+500>now,now);
+    return g_frameTicksOriginal();
+}
+bool InstallMenuFpsLimit(bool& changed) noexcept {
+    if(!g_image.base) return false;
+    g_frameTicksOriginal=reinterpret_cast<FrameTicksFn>(g_image.base+0x11DAE60);
+    return edf6vr::RedirectCall(g_image.base+0x11A2F4F,g_image.base+0x11DAE60,reinterpret_cast<void*>(&HookFrameTicks),changed);
 }
 
 // Watches the gamepads from a thread of its own so it still reports in menus,
@@ -5545,13 +5593,10 @@ void AfterUpdate(void* camera) noexcept {
                         // game's clamps. Camera orientation is an independent
                         // presentation input and must not anchor the reticle.
                         {
-                            // Through a dash the soldier is facing where the run
-                            // is going, which is not where the weapon points, so
-                            // the reticle keeps the heading the hand asked for.
-                            const float aimYaw=g_dashAiming.load(std::memory_order_acquire)
-                                ?g_dashAimYaw.load(std::memory_order_relaxed):aim.yaw;
+                            float aimPitch=0,aimYaw=0;
+                            ReticleAim(soldier,aim,aimPitch,aimYaw);
                             const auto reference=edf6vr::AimToReference(aimYaw,
-                                static_cast<float>(g_pitchSign)*aim.pitch,g_yawOffset);
+                                static_cast<float>(g_pitchSign)*aimPitch,g_yawOffset);
                             const float shot[3]={reference.x,reference.y,reference.z};
                             edf6vr::g_openxr.SetAimDirection(
                                 g_vrEnabled && g_handAiming && aimValid?shot:nullptr,true);
@@ -7698,7 +7743,7 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
             g_iniReset.keptResolution?"; ForceWidth/ForceHeight carried over":"");
     else if(g_iniReset.failed)
         Log("INI could not be replaced with the new defaults (no backup possible?); the old file is kept and merged");
-    Log("EDF6VR 3.2.24 cockpit loading, with EDF6MultiSlot 1.6.16. The HUD hook is put back after every Present (Discord's in-game overlay cost it each frame).");
+    Log("EDF6VR 3.2.25 cockpit loading, with EDF6MultiSlot 1.6.16. The Fencer's reticles sit on the smoothed aim the shots follow; the menus run at the headset's rate before the first mission too.");
     Log("CREWFIG figures %ls: %s",g_crewFolder.c_str(),GetFileAttributesW((g_crewFolder+L"\\version.txt").c_str())!=INVALID_FILE_ATTRIBUTES?"ready":"not generated (tools/edf6/crew_figures.py)");
     wchar_t host[MAX_PATH]{}; GetModuleFileNameW(nullptr,host,MAX_PATH);
     const auto slash=wcsrchr(host,L'\\');
@@ -7989,6 +8034,9 @@ extern "C" __declspec(dllexport) bool EDFMLAPI EML6_Load(PluginInfo* info) {
         const bool crosshairOK=edf6vr::InstallNativeCrosshair(g_image,changed);
         Log("CROSSHAIR hook ready=%d changed=%d state=EDF.dll+%X; the panel keeps its middle while the VR reticle is drawn",
             crosshairOK,changed,edf6vr::kCrosshairStateRva);
+        changed=false;
+        const bool menuFpsOK=InstallMenuFpsLimit(changed);
+        Log("FPSLIMIT menu hook ready=%d changed=%d call=11A2F4F; the menus run at the headset's rate before the first mission too",menuFpsOK,changed);
         changed=false;
         const bool boundsOK=InstallTrackedBounds(changed);
         Log("TRACKEDBOUNDS ready=%d changed=%d call=6C06F2; unused action visibility trial disabled",boundsOK,changed);

@@ -1141,6 +1141,50 @@ static void CheckGuidedArmHold() {
     g_weaponMotionEnter=originalWas;
     g_vrSoldier=soldierWas;g_vrEnabled=vrWas;g_faulted=faultWas;g_guidedArmHold=holdWas;
 }
+// The Fencer's reticles hang along the aims the weapons are drawn and fire along
+// (the smoothed ones), so a recoil the pursuit has already taken off the target
+// still shows; every other class keeps its aim, and the dash heading.
+static void CheckFencerReticle() {
+    const bool vr=g_vrEnabled,hand=g_handAiming,dual=g_dualActive.load(),active=g_fencerActive.load(),dash=g_dashAiming.load();
+    const float yawWas=g_yawOffset,dashYaw=g_dashAimYaw.load();
+    FencerShadow savedShadow{};AcquireSRWLockShared(&g_fencerShadowLock);savedShadow=g_fencerShadow;ReleaseSRWLockShared(&g_fencerShadowLock);
+    alignas(16) static unsigned char fencer[0x2100]{},ranger[0x2100]{};
+    DualAt<void*>(fencer,0)=g_image.base+0x17CF5B8;            // HeavyArmor
+    DualAt<void*>(ranger,0)=g_image.base+0x17CDF28;            // AssultSoldier
+    // Just after a shot with no skeleton: the target is back on the hand, the gun 8 degrees up.
+    const float target[4]={0,0.5f,0,0},smooth[4]={-0.14f,0.45f,0,0};
+    for(unsigned char* one:{fencer,ranger}) { std::memcpy(one+0x1230,target,16); std::memcpy(one+0x1240,smooth,16); }
+    edf6vr::SoldierAim aim{}; float pitch=9,yaw=9;
+    g_dashAiming=false;
+    CHECK(edf6vr::ReadSoldierAim(fencer,aim) && aim.pitch==0 && aim.yaw==0.5f);
+    ReticleAim(fencer,aim,pitch,yaw); CHECK(pitch==-0.14f && yaw==0.45f);
+    // The very direction the right hand's shells are turned onto.
+    float shell[3]{},shown[3]{};
+    CHECK(FencerHandAimForward(1,fencer,shell)); FencerAimForward(pitch,yaw,shown);
+    CHECK(!std::memcmp(shell,shown,sizeof(shell)));
+    // A skeleton that carries the weight: the two aims are one, nothing changes.
+    std::memcpy(fencer+0x1240,target,16);
+    ReticleAim(fencer,aim,pitch,yaw); CHECK(pitch==0 && yaw==0.5f);
+    // An unreadable smoothed aim: the target, as before.
+    DualAt<float>(fencer,0x1240)=NAN;
+    ReticleAim(fencer,aim,pitch,yaw); CHECK(pitch==0 && yaw==0.5f);
+    // Any other class: its aim, and in a dash the heading the hand asked for.
+    CHECK(edf6vr::ReadSoldierAim(ranger,aim));
+    ReticleAim(ranger,aim,pitch,yaw); CHECK(pitch==0 && yaw==0.5f);
+    g_dashAimYaw=1.25f; g_dashAiming=true;
+    ReticleAim(ranger,aim,pitch,yaw); CHECK(pitch==0 && yaw==1.25f);
+    // The left's reticle: the shadow's smoothed aim.
+    g_vrEnabled=true;g_handAiming=true;g_dualActive=false;g_fencerActive=true;g_yawOffset=0.4f;
+    FencerShadow left{}; left.valid=true; std::memcpy(left.target,target,16); std::memcpy(left.smooth,smooth,16);
+    AcquireSRWLockExclusive(&g_fencerShadowLock);g_fencerShadow=left;ReleaseSRWLockExclusive(&g_fencerShadowLock);
+    PublishSecondAim();
+    const auto want=edf6vr::AimToReference(0.45f,static_cast<float>(g_pitchSign)*-0.14f,g_yawOffset);
+    float got[3]{};
+    CHECK(edf6vr::g_openxr.AimDirection2(got) && std::fabs(got[0]-want.x)<1e-5f && std::fabs(got[1]-want.y)<1e-5f && std::fabs(got[2]-want.z)<1e-5f);
+    edf6vr::g_openxr.SetAimDirection2(nullptr);
+    AcquireSRWLockExclusive(&g_fencerShadowLock);g_fencerShadow=savedShadow;ReleaseSRWLockExclusive(&g_fencerShadowLock);
+    g_vrEnabled=vr;g_handAiming=hand;g_dualActive=dual;g_fencerActive=active;g_dashAiming=dash;g_dashAimYaw=dashYaw;g_yawOffset=yawWas;
+}
 static void CheckShoulderStraight() {
     auto angle=[](const float* a,const float* b){float c=a[0]*b[0]+a[1]*b[1]+a[2]*b[2];return std::acos(std::clamp(c,-1.0f,1.0f));};
     alignas(16) static unsigned char weapon[0x1000]{},entries[0x100]{};
@@ -1632,7 +1676,7 @@ int wmain(int argc,wchar_t** argv) {
     CheckRangerSecondAim();
     CheckVehicleHandAimDefaults();
     CheckVehicleRecoilStaleState();
-    CheckShoulderStraight();
+    CheckFencerReticle();CheckShoulderStraight();
     CheckShoulderAndShieldSends();
     CheckNixArmSend();
     CheckGuidedArmHold();

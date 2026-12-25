@@ -116,6 +116,26 @@ int wmain(int argc,wchar_t** argv) {
     g_removeFpsLimit=true;UpdateMissionFpsLimit(true,tick+4000);
     VERIFY(ReadLimiterState(sleepNop,branchNop)==0 && *instruction==0xCC); // unknown code is never overwritten
     *instruction=saved;DWORD restoredProtection=0;VirtualProtect(instruction,1,protection,&restoredProtection);
+    // The menus: the real call in the frame loop is taken over, and the wait goes
+    // before any mission while the headset paces the frames, and only then.
+    bool menuChanged=false;
+    VERIFY(InstallMenuFpsLimit(menuChanged) && menuChanged);
+    g_frameLoopThread=0;g_missionSeen=0;g_limiterOurs=false;g_menuUnpacedSince=0;g_nextMenuLimiterAttempt=0;
+    VERIFY(ReadLimiterState(sleepNop,branchNop)==1);
+    const ULONGLONG menu=tick+100000;
+    UpdateMenuFpsLimit(false,menu);VERIFY(ReadLimiterState(sleepNop,branchNop)==1);         // no headset: stock
+    UpdateMenuFpsLimit(true,menu+20);VERIFY(ReadLimiterState(sleepNop,branchNop)==2);
+    const auto menuChanges=g_limiterChanges;
+    for(int i=0;i<200;++i) UpdateMenuFpsLimit(true,menu+40+i*13);
+    VERIFY(g_limiterChanges==menuChanges);                                                  // no rewriting
+    UpdateMenuFpsLimit(false,menu+20000);UpdateMenuFpsLimit(true,menu+20013);               // a long load, then paced again
+    VERIFY(g_limiterChanges==menuChanges && ReadLimiterState(sleepNop,branchNop)==2);
+    UpdateMenuFpsLimit(false,menu+30000);UpdateMenuFpsLimit(false,menu+31900);VERIFY(ReadLimiterState(sleepNop,branchNop)==2);
+    UpdateMenuFpsLimit(false,menu+32100);VERIFY(ReadLimiterState(sleepNop,branchNop)==1);   // the headset is gone: stock again
+    g_missionSeen=menu+40000;UpdateMenuFpsLimit(true,menu+40100);VERIFY(ReadLimiterState(sleepNop,branchNop)==1); // a mission is not the menus'
+    g_missionSeen=0;g_removeFpsLimit=false;UpdateMenuFpsLimit(true,menu+50000);VERIFY(ReadLimiterState(sleepNop,branchNop)==1); // RemoveFpsLimit=0
+    g_removeFpsLimit=true;UpdateMenuFpsLimit(true,menu+52000);VERIFY(ReadLimiterState(sleepNop,branchNop)==2);
+    g_frameLoopThread=GetCurrentThreadId();VERIFY(SetLimiterRemoved(false));
     edf6vr::SetPresentUncapped(false);
     FreeLibrary(mapped);
     printf("Production hook / synthetic objects: %d failures, original called %u times. No game code executed.\n",failures,originalCalls);

@@ -179,11 +179,10 @@ bool HandleShotSite(unsigned rva,CONTEXT* context) noexcept {
                         if(isLeft && shadow.valid) FencerAimForward(shadow.smooth[0],shadow.smooth[1],want);
                         else std::memcpy(want,nativeDir,sizeof(want));
                         const unsigned hand=isLeft?0u:1u;
-                        // The reticle's direction: the shadow's target for the left
-                        // (PublishSecondAim), the soldier's target for the right.
+                        // The reticle's direction: the smoothed aims, the left's
+                        // and the soldier's (PublishSecondAim, ReticleAim).
                         diagHand=static_cast<int>(hand); diagShoulder=g_fencerShoulder[hand];
-                        if(isLeft && shadow.valid) FencerAimForward(shadow.target[0],shadow.target[1],diagAim);
-                        else FencerAimForward(aim.pitch,aim.yaw,diagAim);
+                        std::memcpy(diagAim,want,sizeof(diagAim));
                         const float cw=std::clamp(from[0]*want[0]+from[1]*want[1]+from[2]*want[2],-1.0f,1.0f);
                         if(isRight) {
                             const float c=std::clamp(from[0]*nativeDir[0]+from[1]*nativeDir[1]+from[2]*nativeDir[2],-1.0f,1.0f);

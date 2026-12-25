@@ -648,7 +648,7 @@ bool FencerStraightShoulder(unsigned hand,void* weapon) noexcept {
 // The aim a hand's shells are turned onto: the shadow's smoothed aim for the
 // left, the soldier's for the right -- the saved one inside the left tick, where
 // the soldier holds the shadow (shot_origin.h reads them the same way).
-bool FencerHandAimForward(unsigned hand,void* soldier,float out[3]) noexcept {
+bool FencerHandAimAngles(unsigned hand,void* soldier,float out[2]) noexcept {
     float smooth[4]{};
     if(hand==0) {
         FencerShadow shadow{};
@@ -664,7 +664,13 @@ bool FencerHandAimForward(unsigned hand,void* soldier,float out[3]) noexcept {
         } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
     }
     if(!std::isfinite(smooth[0]) || !std::isfinite(smooth[1])) return false;
-    FencerAimForward(smooth[0],smooth[1],out);
+    out[0]=smooth[0]; out[1]=smooth[1];
+    return true;
+}
+bool FencerHandAimForward(unsigned hand,void* soldier,float out[3]) noexcept {
+    float angles[2]{};
+    if(!FencerHandAimAngles(hand,soldier,angles)) return false;
+    FencerAimForward(angles[0],angles[1],out);
     return true;
 }
 
@@ -3060,8 +3066,25 @@ bool InstallFencerLunge() noexcept {
     bool changed=false;
     return edf6vr::RedirectCall(g_image.base+0x5758C0,g_image.base+0x1166ED0,reinterpret_cast<void*>(&HookSoldierMove),changed);
 }
-// The second reticle: the Fencer's left aim (its target, as the right reticle
-// shows the soldier's) or the Ranger's left gun.
+// Where the main reticle hangs. For the Fencer, along the aim the right weapon is
+// drawn and fires along: the soldier's smoothed one (+0x1240), not the target
+// (+0x1230). A recoil goes into both, but the pursuit takes the target back to the
+// hand within a few updates, while the smoothed one follows by the loadout's
+// coefficient (+0x1260): 1 with a skeleton that carries the weight, 0.02 with none.
+// Without one the reticle sat on the hand while the gun was up and its shells went
+// that way: 5.9 degrees over it on average, 14 at worst (FENCERSHOTAIM, 2026-12-22;
+// the user: "レティクルだけ正面に出てる感じ").
+//
+// Through a Ranger's dash the soldier faces where the run is going, which is not
+// where the weapon points, so the reticle keeps the heading the hand asked for.
+void ReticleAim(void* soldier,const edf6vr::SoldierAim& aim,float& pitch,float& yaw) noexcept {
+    pitch=aim.pitch; yaw=aim.yaw;
+    float smooth[2]{};
+    if(FencerOwnsWeaponPose(soldier) && FencerHandAimAngles(1,soldier,smooth)) { pitch=smooth[0]; yaw=smooth[1]; }
+    else if(g_dashAiming.load(std::memory_order_acquire)) yaw=g_dashAimYaw.load(std::memory_order_relaxed);
+}
+// The second reticle: the Fencer's left aim (the shadow's smoothed one, for the
+// same reason as the right's above) or the Ranger's left gun.
 //
 // The Ranger's comes from the left hold command, which AfterUpdate wipes on
 // entry and PublishRangerDualHands builds again at its end. Read here, where
@@ -3077,7 +3100,7 @@ void PublishSecondAim() noexcept {
         FencerShadow shadow{};
         AcquireSRWLockShared(&g_fencerShadowLock); shadow=g_fencerShadow; ReleaseSRWLockShared(&g_fencerShadowLock);
         if(shadow.valid) {
-            float d[3]{}; reference(shadow.target[1],static_cast<float>(g_pitchSign)*shadow.target[0],d);
+            float d[3]{}; reference(shadow.smooth[1],static_cast<float>(g_pitchSign)*shadow.smooth[0],d);
             edf6vr::g_openxr.SetAimDirection2(d);
         } else edf6vr::g_openxr.SetAimDirection2(nullptr);
         return;

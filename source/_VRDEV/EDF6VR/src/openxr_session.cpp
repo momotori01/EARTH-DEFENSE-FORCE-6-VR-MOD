@@ -2355,6 +2355,7 @@ XrFovf RenderedFov(unsigned width,unsigned height) noexcept {
     return fov;
 }
 
+std::atomic<std::uint64_t> g_pacedAt{0};   // OpenXrRuntime::PacedAt
 bool BeginDisplayFrame(PerfBatch& perf,bool early) noexcept {
     if(g_displayFramePrepared) return true;
     XrFrameState frameState{XR_TYPE_FRAME_STATE};
@@ -2369,6 +2370,7 @@ bool BeginDisplayFrame(PerfBatch& perf,bool early) noexcept {
     const auto predictionStep=frameState.predictedDisplayTime-previousPrediction;
     previousPrediction=frameState.predictedDisplayTime;
     const auto pacingNow=GetTickCount64();
+    g_pacedAt.store(pacingNow,std::memory_order_relaxed);
     if(g_log && pacingNow>=nextPacingLog) {
         nextPacingLog=pacingNow+5000;
         char report[256]{};
@@ -3512,6 +3514,7 @@ bool OpenXrRuntime::TakeEyeConsumed() noexcept {
 unsigned long long OpenXrRuntime::SubmittedLayers() const noexcept { return g_layers.load(); }
 
 bool OpenXrRuntime::Running() const noexcept { return g_running.load(); }
+std::uint64_t OpenXrRuntime::PacedAt() const noexcept { return g_pacedAt.load(std::memory_order_relaxed); }
 unsigned long long OpenXrRuntime::Frames() const noexcept { return g_frames.load(); }
 bool OpenXrRuntime::StageSpace() const noexcept { return g_stage.load(); }
 const char* OpenXrRuntime::Status() const noexcept { return g_status; }

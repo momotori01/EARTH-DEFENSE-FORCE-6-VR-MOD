@@ -83,6 +83,8 @@ public:
     // TrackingOnly. TrackingOnly: joins the private tracking thread as before.
     void Stop() noexcept;
     bool Running() const noexcept;
+    // GetTickCount64 of the last display frame the runtime let go (xrWaitFrame); 0 before the first.
+    std::uint64_t PacedAt() const noexcept;
     bool Sample(HmdSample& out) const noexcept;
     const char* Status() const noexcept;      // last error or state text
     std::uint64_t Frames() const noexcept;
